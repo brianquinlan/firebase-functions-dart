@@ -18,6 +18,12 @@ import 'package:firebase_functions/src/https/auth.dart';
 import 'package:firebase_functions/src/https/callable.dart';
 import 'package:test/test.dart';
 
+/// A syntactically valid base64url signature, for tokens that are decoded but
+/// never signature-checked. It decodes to the bytes of the word "signature".
+/// The literal text `fake-signature` is *not* valid base64url, so a strict JWS
+/// parser rejects such a token before it ever reaches the claims.
+const fakeSignature = 'c2lnbmF0dXJl';
+
 void main() {
   // All tests use skipTokenVerification: true since we can't easily mock
   // the certificate fetching in unit tests. Integration tests would cover
@@ -254,7 +260,7 @@ String _createJwt(Map<String, dynamic> payload) {
 
   final header = base64Url.encode(utf8.encode(headerJson)).replaceAll('=', '');
   final body = base64Url.encode(utf8.encode(payloadJson)).replaceAll('=', '');
-  const signature = 'dummysignature';
+  const signature = fakeSignature;
 
   return '$header.$body.$signature';
 }

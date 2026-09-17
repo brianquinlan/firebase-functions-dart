@@ -15,6 +15,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:google_cloud_auth/google_cloud_auth.dart';
 import 'package:google_cloud_shelf/google_cloud_shelf.dart';
 import 'package:meta/meta.dart';
 import 'package:shelf/shelf.dart';
@@ -142,15 +143,8 @@ class TasksNamespace extends FunctionsNamespace {
   /// Task queue functions are guarded by IAM, so we skip verification.
   Map<String, dynamic>? _unsafeDecodeToken(String token) {
     try {
-      final parts = token.split('.');
-      if (parts.length != 3) return null;
-
-      // Decode the payload (second part)
-      final payload = parts[1];
-      final normalized = base64Url.normalize(payload);
-      final decoded = utf8.decode(base64Url.decode(normalized));
-      return jsonDecode(decoded) as Map<String, dynamic>;
-    } catch (_) {
+      return JwsParts.parseUnverified(token).payload;
+    } on FormatException {
       return null;
     }
   }

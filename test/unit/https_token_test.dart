@@ -35,7 +35,7 @@ void main() {
 
   group('extractAuthToken with real token verification', () {
     test('accepts a valid cryptographically-signed ID token', () async {
-      final token = mintIdToken(uid: 'user-123');
+      final token = await mintIdToken(uid: 'user-123');
 
       final (status, authData) = await extractAuthToken({
         'authorization': 'Bearer $token',
@@ -48,7 +48,7 @@ void main() {
     });
 
     test('extracts all standard claims from verified token', () async {
-      final token = mintIdToken(uid: 'user-abc');
+      final token = await mintIdToken(uid: 'user-abc');
 
       final (status, authData) = await extractAuthToken({
         'authorization': 'Bearer $token',
@@ -64,7 +64,7 @@ void main() {
     });
 
     test('extracts custom claims from verified token', () async {
-      final token = mintIdToken(
+      final token = await mintIdToken(
         uid: 'user-claims',
         extraClaims: {'role': 'admin'},
       );
@@ -79,7 +79,7 @@ void main() {
 
     test('rejects an expired token', () async {
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      final token = mintIdToken(exp: now - 3600, iat: now - 7200);
+      final token = await mintIdToken(exp: now - 3600, iat: now - 7200);
 
       final (status, authData) = await extractAuthToken({
         'authorization': 'Bearer $token',
@@ -90,7 +90,7 @@ void main() {
     });
 
     test('rejects a token with wrong audience (wrong project)', () async {
-      final token = mintIdToken(projectId: 'wrong-project');
+      final token = await mintIdToken(projectId: 'wrong-project');
 
       final (status, authData) = await extractAuthToken({
         'authorization': 'Bearer $token',
@@ -101,7 +101,7 @@ void main() {
     });
 
     test('rejects a token with a kid not in the certificate set', () async {
-      final token = mintIdToken(kid: 'unknown-kid');
+      final token = await mintIdToken(kid: 'unknown-kid');
 
       final (status, authData) = await extractAuthToken({
         'authorization': 'Bearer $token',
@@ -112,7 +112,7 @@ void main() {
     });
 
     test('rejects a token with a tampered signature', () async {
-      final token = tamperToken(mintIdToken());
+      final token = tamperToken(await mintIdToken());
 
       final (status, authData) = await extractAuthToken({
         'authorization': 'Bearer $token',
@@ -150,7 +150,7 @@ void main() {
     test(
       'populates req.auth for a valid token through the full onCall pipeline',
       () async {
-        final token = mintIdToken(uid: 'caller-uid');
+        final token = await mintIdToken(uid: 'caller-uid');
         final response = await client.call(
           'echoAuth',
           data: <String, dynamic>{},
@@ -187,7 +187,7 @@ void main() {
       final response = await client.call(
         'echoAuth',
         data: <String, dynamic>{},
-        idToken: tamperToken(mintIdToken()),
+        idToken: tamperToken(await mintIdToken()),
       );
 
       expect(response.statusCode, 401);
@@ -195,7 +195,7 @@ void main() {
 
     test('returns 401 for an expired token', () async {
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      final token = mintIdToken(exp: now - 3600, iat: now - 7200);
+      final token = await mintIdToken(exp: now - 3600, iat: now - 7200);
 
       final response = await client.call(
         'echoAuth',

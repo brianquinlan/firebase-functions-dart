@@ -1,5 +1,20 @@
 ## 0.8.0
 
+- Auth Blocking token verification now uses `package:google_cloud_auth` instead
+  of hand-rolled key fetching, removing the `dart_jsonwebtoken` dependency.
+  Behavior changes:
+  - **BREAKING:** `AuthBlockingTokenVerifier.clearCertificateCache()` is
+    removed. Public keys were cached in `static` fields shared by every
+    verifier in the process regardless of project; each verifier now owns its
+    cache, so there is nothing global to clear.
+  - The signature algorithm is pinned to RS256. Previously the `alg` header was
+    not checked at all, so a token signed with any algorithm the JWT library
+    accepted would verify.
+  - `exp` and `iat` are checked with a ±5 minute clock skew tolerance, where
+    previously only `iat` had one.
+  - A failure to fetch Google's public keys is still reported as a server-side
+    error rather than as an authentication failure.
+
 - Fix `extractAuthToken` dropping custom claims from `AuthData.token` for
   verified (non-emulator) ID tokens; custom claims set via
   `auth.setCustomUserClaims()` are now included alongside the standard claims.

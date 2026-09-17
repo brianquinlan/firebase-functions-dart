@@ -17,44 +17,49 @@
 // ignore_for_file: invalid_use_of_internal_member
 
 import 'dart:convert';
+import 'dart:typed_data';
 
-import 'package:dart_jsonwebtoken/dart_jsonwebtoken.dart';
 import 'package:firebase_admin_sdk/auth.dart';
 import 'package:firebase_admin_sdk/firebase_admin_sdk.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:webcrypto/webcrypto.dart';
 
 // Test RSA private key — generated specifically for this test suite, not for
 // production use. The matching self-signed X.509 certificate below was
 // generated with: openssl req -new -x509 -key <key> -days 36500 -subj "/CN=test"
+//
+// Stored as PKCS#8 ("BEGIN PRIVATE KEY") rather than PKCS#1 because that is
+// the only RSA private key encoding Web Crypto can import.
 const mockPrivateKeyPem = '''
------BEGIN RSA PRIVATE KEY-----
-MIIEowIBAAKCAQEA6xkrY7pxvazMDAesPtRqsnQN+7Nv1boCQeFP+crgJLZN9gnD
-vqiDCIqPOv0p/n687npEp1eGDJcL/ZxK/wXQqvonwUeTwZnglKSRL6W76zXyYiFa
-ibVLdHgg/KIUrlokS8/pWbFkI7kideTgQp+1vh3jUcdpq46tatPvINzZEj5xrV/2
-NSzyBSMNPrXsMEk9cEh8e3GkgGuitHVfLp5M4K/d31ezoBt1dZjtxKS7JI+OHya5
-C9Z208BllZNklUERK8lSw0EG1y1VahMl4mBpKpfswq1Dysv9JPv3hMEWt/S4864l
-dxN4VE5M6MB8hWFPq+f4UY7MhNkeYcNfyqgMxQIDAQABAoIBADmp1kEjSWOe/vtS
-ZHaSrkrv+UALznnrIkObanzXvGt0xaF72qWoel89cQ0kbEjuOBP8LFupNYlgAQJm
-8+QiPoC5U8ft8PlS70k2JiA8M9/ovvc/vA+7xnKeRmUAsjbjiDSKHe+weWHjtmaZ
-SUI+HxsvBIMZ+LqqB7IEoon6cUmuS+TBGeBtPUZkwtjhzAXeyy9xNKjEJ94NcPRo
-fIBIPGXMroc2fafbVsr+Wq931oficPEpjRd+JLkojHqcq/aY1sIWpYwNxu6jF9sm
-KsUUtrwsQL6s3vxwkuKd3X0XhEgJSQBxkY40BLFMLFR0gmoVzw3+OtfEagMiXzyb
-SAYbFk8CgYEA94lcWzOGGUijpQQKBwcNBo/kvcQ6h9NGlJ7ZUeuAyIIq4aRxGFBV
-yWnpKOFC7ywsNeoatLXXTiTe6Xq0JBkup3WZktsNe1BI2R1kX6PHHYBVMKXA02tX
-uGANaqg/A+ZYA2VMPdcRTNhgXgsJnj7mcDCKHdPYQHvLGqU5WRA185cCgYEA8yLw
-bb6oZ3YtMbBYYay0u3iqlN74GWqLwLH2ZovQIWnVYbYUNmJNTVhkHlShXWK3qKOY
-p26K67LBIRYRaseIH4e9hPROy1vsl4dkmd8FJfhsx8WXpa3/3pHw9hmbhmhhjVLo
-ABtQKxjLDa430mi3jFgcN7yn6B4qklpO6lmpngMCgYB8BAOTZbLvg+cIy4dCkhPC
-j+Dn+iHg3sbjutniIvz4d86IEdzfc5AnQrqf0ou4TAcyU8FhfCEMc4iCrQkHdN5c
-45w3aSvN9iEpNYKOL/2YGC2WG9UJlyPxqZ3PK8+2YncB7IRQDyoJt/Y/54PAFn9Z
-AdiQrQwQ8nSFOvYKWwbMrQKBgAhem4grmAB3wPaE64XxPAd4D+cwBbpaQJVRivnc
-tj1wNzg13FxC5gZTlJ62qxdb3pafixG4bG/Qp3VMHS1f0P/E3HFHN68oauyMbJof
-Yz37X0NBOgcqBjTTMUhHeWMXFMSYpgPa7NeO8u51oNZNZIQgRFhm1iDXaP/AvBa1
-H3GhAoGBAKGcU+cw5dx9jf4Dj3Xechknrl5aDdK5FNrIC4IJ20A4N3S+WQ1cQuRO
-QjJNH9ASKTmmuslFJZZcBX5ybnr9Eg3MUeCyaru1CSWubrKraMo71mgzTexZOtV5
-nlc5+GKKhkC/Vp5ZNE04kdT+35eMZUTbv1/d3Y5TzUIGd6QwtPtM
------END RSA PRIVATE KEY-----
+-----BEGIN PRIVATE KEY-----
+MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDrGStjunG9rMwM
+B6w+1GqydA37s2/VugJB4U/5yuAktk32CcO+qIMIio86/Sn+frzuekSnV4YMlwv9
+nEr/BdCq+ifBR5PBmeCUpJEvpbvrNfJiIVqJtUt0eCD8ohSuWiRLz+lZsWQjuSJ1
+5OBCn7W+HeNRx2mrjq1q0+8g3NkSPnGtX/Y1LPIFIw0+tewwST1wSHx7caSAa6K0
+dV8unkzgr93fV7OgG3V1mO3EpLskj44fJrkL1nbTwGWVk2SVQREryVLDQQbXLVVq
+EyXiYGkql+zCrUPKy/0k+/eEwRa39LjzriV3E3hUTkzowHyFYU+r5/hRjsyE2R5h
+w1/KqAzFAgMBAAECggEAOanWQSNJY57++1JkdpKuSu/5QAvOeesiQ5tqfNe8a3TF
+oXvapah6Xz1xDSRsSO44E/wsW6k1iWABAmbz5CI+gLlTx+3w+VLvSTYmIDwz3+i+
+9z+8D7vGcp5GZQCyNuOINIod77B5YeO2ZplJQj4fGy8Egxn4uqoHsgSiifpxSa5L
+5MEZ4G09RmTC2OHMBd7LL3E0qMQn3g1w9Gh8gEg8ZcyuhzZ9p9tWyv5ar3fWh+Jw
+8SmNF34kuSiMepyr9pjWwhaljA3G7qMX2yYqxRS2vCxAvqze/HCS4p3dfReESAlJ
+AHGRjjQEsUwsVHSCahXPDf4618RqAyJfPJtIBhsWTwKBgQD3iVxbM4YZSKOlBAoH
+Bw0Gj+S9xDqH00aUntlR64DIgirhpHEYUFXJaeko4ULvLCw16hq0tddOJN7perQk
+GS6ndZmS2w17UEjZHWRfo8cdgFUwpcDTa1e4YA1qqD8D5lgDZUw91xFM2GBeCwme
+PuZwMIod09hAe8sapTlZEDXzlwKBgQDzIvBtvqhndi0xsFhhrLS7eKqU3vgZaovA
+sfZmi9AhadVhthQ2Yk1NWGQeVKFdYreoo5inborrssEhFhFqx4gfh72E9E7LW+yX
+h2SZ3wUl+GzHxZelrf/ekfD2GZuGaGGNUugAG1ArGMsNrjfSaLeMWBw3vKfoHiqS
+Wk7qWameAwKBgHwEA5Nlsu+D5wjLh0KSE8KP4Of6IeDexuO62eIi/Ph3zogR3N9z
+kCdCup/Si7hMBzJTwWF8IQxziIKtCQd03lzjnDdpK832ISk1go4v/ZgYLZYb1QmX
+I/Gpnc8rz7ZidwHshFAPKgm39j/ng8AWf1kB2JCtDBDydIU69gpbBsytAoGACF6b
+iCuYAHfA9oTrhfE8B3gP5zAFulpAlVGK+dy2PXA3ODXcXELmBlOUnrarF1velp+L
+Ebhsb9CndUwdLV/Q/8TccUc3ryhq7Ixsmh9jPftfQ0E6ByoGNNMxSEd5YxcUxJim
+A9rs147y7nWg1k1khCBEWGbWINdo/8C8FrUfcaECgYEAoZxT5zDl3H2N/gOPdd5y
+GSeuXloN0rkU2sgLggnbQDg3dL5ZDVxC5E5CMk0f0BIpOaa6yUUlllwFfnJuev0S
+DcxR4LJqu7UJJa5usqtoyjvWaDNN7Fk61XmeVzn4YoqGQL9Wnlk0TTiR1P7fl4xl
+RNu/X93djlPNQgZ3pDC0+0w=
+-----END PRIVATE KEY-----
 ''';
 
 // Self-signed X.509 certificate for [mockPrivateKeyPem].
@@ -149,14 +154,14 @@ http.Client mockFetchPublicKeysClient() {
 }
 
 /// Mints a real RS256-signed Firebase ID token using [mockPrivateKeyPem].
-String mintIdToken({
+Future<String> mintIdToken({
   String uid = 'test-uid',
   int? exp,
   int? iat,
   String? projectId,
   String kid = mockCertKid,
   Map<String, dynamic> extraClaims = const {},
-}) {
+}) async {
   final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
   final project = projectId ?? mockProjectId;
 
@@ -175,11 +180,29 @@ String mintIdToken({
     ...extraClaims,
   };
 
-  return JWT(
-    payload,
-    header: {'kid': kid},
-  ).sign(RSAPrivateKey(mockPrivateKeyPem), algorithm: JWTAlgorithm.RS256);
+  String segment(Map<String, dynamic> json) =>
+      base64Url.encode(utf8.encode(jsonEncode(json))).replaceAll('=', '');
+
+  final signingInput =
+      '${segment({'alg': 'RS256', 'typ': 'JWT', 'kid': kid})}'
+      '.${segment(payload)}';
+
+  final key = await RsassaPkcs1V15PrivateKey.importPkcs8Key(
+    _pemToDer(mockPrivateKeyPem),
+    Hash.sha256,
+  );
+  final signature = await key.signBytes(ascii.encode(signingInput));
+
+  return '$signingInput.${base64Url.encode(signature).replaceAll('=', '')}';
 }
+
+/// Strips the PEM armor from [pem] and decodes the enclosed DER bytes.
+Uint8List _pemToDer(String pem) => base64.decode(
+  pem
+      .split('\n')
+      .where((line) => !line.startsWith('-----') && line.isNotEmpty)
+      .join(),
+);
 
 /// Flips the last character of a JWT signature to produce an invalid token.
 String tamperToken(String token) {

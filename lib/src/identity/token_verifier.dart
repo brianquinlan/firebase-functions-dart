@@ -15,18 +15,13 @@
 /// JWT token verification for Auth Blocking functions.
 library;
 
-import 'dart:convert';
-
-import 'package:dart_jsonwebtoken/dart_jsonwebtoken.dart';
+import 'package:google_cloud_auth/google_cloud_auth.dart';
 import 'package:google_cloud_shelf/google_cloud_shelf.dart';
 import 'package:http/http.dart' as http;
 
 /// URL to fetch Google's public keys in JWK format for JWT verification.
 /// This endpoint returns keys directly as JWKs, no certificate parsing needed.
 const _googleJwksUrl = 'https://www.googleapis.com/oauth2/v3/certs';
-
-/// Cache duration for Google keys (1 hour default).
-const _keysCacheDuration = Duration(hours: 1);
 
 /// Verifier for Auth Blocking JWT tokens.
 ///
@@ -40,17 +35,22 @@ class AuthBlockingTokenVerifier {
     required this.projectId,
     this.isEmulator = false,
     http.Client? httpClient,
-  }) : _httpClient = httpClient ?? http.Client();
+  }) : _verifier = IdTokenVerifier(
+         jwksUri: Uri.parse(_googleJwksUrl),
+         httpClient: httpClient,
+       );
 
   final String projectId;
   final bool isEmulator;
-  final http.Client _httpClient;
 
-  /// Cached public keys.
-  static Map<String, JWTKey>? _cachedKeys;
-
-  /// When the cached keys expire.
-  static DateTime? _keysExpireAt;
+  /// Issuer and audience are validated by [_validateClaims] rather than here,
+  /// so that failures carry Firebase-specific messages and so that the
+  /// audience can vary per call.
+  ///
+  /// Public keys are cached inside the verifier according to the endpoint's
+  /// HTTP caching headers. The cache belongs to this instance, so separate
+  /// verifiers do not share key state.
+  final IdTokenVerifier _verifier;
 
   /// Expected issuer for Auth Blocking tokens.
   String get _expectedIssuer => 'https://securetoken.google.com/$projectId';
@@ -73,54 +73,29 @@ class AuthBlockingTokenVerifier {
       return _unsafeDecode(token);
     }
 
-    // Decode the token first to get the header
-    JWT decoded;
+    final IdTokenClaims claims;
     try {
-      decoded = JWT.decode(token);
-    } catch (e, s) {
+      claims = await _verifier.verify(token);
+    } on TokenVerificationException catch (e, s) {
+      // A key-fetch failure is our problem, not the caller's, so it must not
+      // be reported as an authentication failure.
+      if (e.reason == TokenVerificationFailure.keyUnavailable) {
+        Error.throwWithStackTrace(
+          StateError(
+            'Failed to fetch Google public keys from $_googleJwksUrl: '
+            '${e.message}',
+          ),
+          s,
+        );
+      }
       throw HttpResponseException.unauthorized(
-        message: 'Invalid JWT format: $e',
+        message: _messageFor(e),
         innerError: e,
         innerStack: s,
       );
     }
 
-    final kid = decoded.header?['kid'];
-    if (kid is! String) {
-      throw HttpResponseException.unauthorized(
-        message: 'Invalid JWT: missing "kid" header or not String',
-      );
-    }
-
-    // Get the keys from Google
-    final keys = await _getGoogleKeys();
-    final key = keys[kid];
-
-    if (key == null) {
-      throw HttpResponseException.unauthorized(
-        message: 'Invalid JWT: unknown "kid"',
-      );
-    }
-
-    // Verify the token using dart_jsonwebtoken
-    try {
-      JWT.verify(token, key);
-    } on JWTException catch (e, s) {
-      throw HttpResponseException.unauthorized(
-        message: 'Invalid JWT: ${e.message}',
-        innerError: e,
-        innerStack: s,
-      );
-    } on Exception catch (e, s) {
-      throw HttpResponseException.unauthorized(
-        message: 'Invalid JWT: $e',
-        innerError: e,
-        innerStack: s,
-      );
-    }
-
-    // Extract the payload as a map
-    final payload = decoded.payload as Map<String, dynamic>;
+    final payload = claims.unverifiedPayload;
 
     // Validate Firebase-specific claims
     _validateClaims(payload, audience);
@@ -128,12 +103,24 @@ class AuthBlockingTokenVerifier {
     return payload;
   }
 
+  /// Maps a verification failure onto this package's existing wording.
+  String _messageFor(TokenVerificationException e) => switch (e.reason) {
+    TokenVerificationFailure.malformed => 'Invalid JWT format: ${e.message}',
+    TokenVerificationFailure.missingKeyId =>
+      'Invalid JWT: missing "kid" header or not String',
+    TokenVerificationFailure.unknownKeyId => 'Invalid JWT: unknown "kid"',
+    TokenVerificationFailure.expired => 'Token has expired',
+    TokenVerificationFailure.issuedInFuture => 'Token issued in the future',
+    TokenVerificationFailure.missingExpiration =>
+      'Token missing expiration claim',
+    _ => 'Invalid JWT: ${e.message}',
+  };
+
   /// Decodes a JWT without verification (for emulator mode only).
   Map<String, dynamic> _unsafeDecode(String token) {
     try {
-      final decoded = JWT.decode(token);
-      return decoded.payload as Map<String, dynamic>;
-    } on Exception catch (e, s) {
+      return JwsParts.parseUnverified(token).payload;
+    } on FormatException catch (e, s) {
       throw HttpResponseException.badRequest(
         message: 'Invalid JWT format',
         innerError: e,
@@ -142,66 +129,10 @@ class AuthBlockingTokenVerifier {
     }
   }
 
-  /// Fetches Google's public keys and returns a map of kid to JWTKey.
-  ///
-  /// Uses the JWK endpoint which returns keys directly in JSON Web Key format,
-  /// so no manual certificate parsing is needed.
-  Future<Map<String, JWTKey>> _getGoogleKeys() async {
-    // Return cached keys if still valid
-    if (_cachedKeys != null &&
-        _keysExpireAt != null &&
-        DateTime.now().isBefore(_keysExpireAt!)) {
-      return _cachedKeys!;
-    }
-
-    // Fetch keys from Google's JWK endpoint
-    final response = await _httpClient.get(Uri.parse(_googleJwksUrl));
-
-    if (response.statusCode != 200) {
-      throw StateError(
-        'Failed to fetch Google public keys from $_googleJwksUrl: ${response.statusCode}',
-      );
-    }
-
-    // Parse the JWK Set response
-    final jwksJson = jsonDecode(response.body) as Map<String, dynamic>;
-    final newKeys = <String, JWTKey>{};
-
-    // The response contains a "keys" array with JWK objects
-    final keys = jwksJson['keys'] as List<dynamic>?;
-    if (keys != null) {
-      for (final keyJson in keys) {
-        try {
-          final jwk = keyJson as Map<String, dynamic>;
-          final kid = jwk['kid'] as String?;
-          if (kid != null) {
-            newKeys[kid] = JWTKey.fromJWK(jwk);
-          }
-        } catch (e) {
-          // Skip keys that fail to parse
-          continue;
-        }
-      }
-    }
-
-    // Cache with expiration from Cache-Control header or default
-    final cacheControl = response.headers['cache-control'];
-    var cacheDuration = _keysCacheDuration;
-
-    if (cacheControl != null) {
-      final maxAgeMatch = RegExp(r'max-age=(\d+)').firstMatch(cacheControl);
-      if (maxAgeMatch != null) {
-        cacheDuration = Duration(seconds: int.parse(maxAgeMatch.group(1)!));
-      }
-    }
-
-    _cachedKeys = newKeys;
-    _keysExpireAt = DateTime.now().add(cacheDuration);
-
-    return newKeys;
-  }
-
   /// Validates JWT claims.
+  ///
+  /// Expiration and issued-at are checked during signature verification, so
+  /// they are deliberately not repeated here.
   void _validateClaims(Map<String, dynamic> payload, String? audience) {
     // Validate issuer
     final iss = payload['iss'] as String?;
@@ -211,7 +142,13 @@ class AuthBlockingTokenVerifier {
       );
     }
 
-    // Validate audience
+    // Validate audience.
+    //
+    // Matching is by substring because the token's audience is the full
+    // invocation URL: a GCF v1 token is issued for
+    // `https://<region>-<project>.cloudfunctions.net/<name>`, and a Cloud Run
+    // token for `https://<service>-<hash>.a.run.app`. Only the project- or
+    // platform-identifying fragment is known here.
     final aud = payload['aud'];
     final expectedAudience = audience ?? _defaultAudience;
 
@@ -233,31 +170,6 @@ class AuthBlockingTokenVerifier {
       );
     }
 
-    // Validate expiration
-    final exp = payload['exp'] as int?;
-    if (exp == null) {
-      throw HttpResponseException.unauthorized(
-        message: 'Token missing expiration claim',
-      );
-    }
-
-    final expiration = DateTime.fromMillisecondsSinceEpoch(exp * 1000);
-    if (DateTime.now().isAfter(expiration)) {
-      throw HttpResponseException.unauthorized(message: 'Token has expired');
-    }
-
-    // Validate issued-at (not in the future)
-    final iat = payload['iat'] as int?;
-    if (iat != null) {
-      final issuedAt = DateTime.fromMillisecondsSinceEpoch(iat * 1000);
-      // Allow 5 minutes of clock skew
-      if (issuedAt.isAfter(DateTime.now().add(const Duration(minutes: 5)))) {
-        throw HttpResponseException.unauthorized(
-          message: 'Token issued in the future',
-        );
-      }
-    }
-
     // Validate subject (except for beforeSendEmail/beforeSendSms)
     final eventType = payload['event_type'] as String?;
     if (eventType != 'beforeSendEmail' && eventType != 'beforeSendSms') {
@@ -273,11 +185,5 @@ class AuthBlockingTokenVerifier {
         );
       }
     }
-  }
-
-  /// Clears the key cache (useful for testing).
-  static void clearCertificateCache() {
-    _cachedKeys = null;
-    _keysExpireAt = null;
   }
 }

@@ -15,11 +15,10 @@
 /// Authentication and App Check token extraction for callable functions.
 library;
 
-import 'dart:convert';
-
 import 'package:firebase_admin_sdk/app_check.dart';
 import 'package:firebase_admin_sdk/auth.dart';
 import 'package:firebase_admin_sdk/firebase_admin_sdk.dart';
+import 'package:google_cloud_auth/google_cloud_auth.dart';
 
 import 'callable.dart';
 
@@ -210,22 +209,9 @@ Map<String, dynamic> _unsafeDecodeToken(String token) {
     return {};
   }
 
-  final parts = token.split('.');
-  if (parts.length != 3) {
-    return {};
-  }
-
   try {
-    final payloadBase64 = parts[1];
-    final normalized = base64Url.normalize(payloadBase64);
-    final payloadJson = utf8.decode(base64Url.decode(normalized));
-    final payload = jsonDecode(payloadJson);
-
-    if (payload is Map<String, dynamic>) {
-      return payload;
-    }
-    return {};
-  } catch (e) {
+    return JwsParts.parseUnverified(token).payload;
+  } on FormatException {
     return {};
   }
 }

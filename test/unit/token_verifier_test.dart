@@ -15,7 +15,15 @@
 import 'dart:convert';
 
 import 'package:firebase_functions/src/identity/token_verifier.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:test/test.dart';
+
+/// A syntactically valid base64url signature, for tokens that are decoded but
+/// never signature-checked. It decodes to the bytes of the word "signature".
+/// The literal text `fake-signature` is *not* valid base64url, so a strict JWS
+/// parser rejects such a token before it ever reaches the claims.
+const fakeSignature = 'c2lnbmF0dXJl';
 
 void main() {
   group('AuthBlockingTokenVerifier', () {
@@ -54,7 +62,7 @@ void main() {
               ),
             )
             .replaceAll('=', '');
-        final jwt = '$header.$payload.fake-signature';
+        final jwt = '$header.$payload.$fakeSignature';
 
         final result = await verifier.verifyToken(jwt);
 
@@ -173,10 +181,39 @@ void main() {
       });
     });
 
-    group('certificate cache', () {
-      test('clearCertificateCache resets cache', () {
-        // Just verify it doesn't throw
-        AuthBlockingTokenVerifier.clearCertificateCache();
+    group('public key cache', () {
+      // The cache used to be a static field, so every verifier in the
+      // process shared one set of keys regardless of project.
+      test('is not shared between verifier instances', () async {
+        var fetches = 0;
+        http.Client countingClient() => MockClient((_) async {
+          fetches++;
+          return http.Response(
+            jsonEncode({'keys': <Object?>[]}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        });
+
+        final jwt = _createTestJwt({
+          'iss': 'https://securetoken.google.com/test-project',
+          'aud': 'test-project.cloudfunctions.net/',
+          'exp': _futureTimestamp(),
+          'iat': _nowTimestamp(),
+          'sub': 'user-1',
+        });
+
+        for (final projectId in ['project-a', 'project-b']) {
+          final verifier = AuthBlockingTokenVerifier(
+            projectId: projectId,
+            httpClient: countingClient(),
+          );
+          // The empty key set means verification cannot succeed; all that
+          // matters here is that each instance goes out and fetches.
+          await expectLater(verifier.verifyToken(jwt), throwsA(anything));
+        }
+
+        expect(fetches, 2);
       });
     });
   });
@@ -190,7 +227,7 @@ String _createTestJwt(Map<String, dynamic> payload) {
   final payloadEncoded = base64Url
       .encode(utf8.encode(jsonEncode(payload)))
       .replaceAll('=', '');
-  return '$header.$payloadEncoded.fake-signature';
+  return '$header.$payloadEncoded.$fakeSignature';
 }
 
 /// Returns a timestamp 1 hour in the future (seconds since epoch).

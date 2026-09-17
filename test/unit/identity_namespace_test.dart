@@ -178,11 +178,15 @@ void main() {
 }
 
 extension on AuthBlockingEvent {
+  /// Builds the unsecured (`"alg": "none"`) JWT the Auth emulator sends.
+  ///
+  /// Such a token still has three segments: the signature is empty, so the
+  /// token ends in a trailing `.`. Segments are unpadded base64url, per
+  /// RFC 7515.
   String toJwt() {
-    final payload = json.encode(toJson());
-    final payloadBase64 = base64Url.encode(utf8.encode(payload));
-    final header = json.encode({'alg': 'none', 'typ': 'JWT'});
-    final headerBase64 = base64Url.encode(utf8.encode(header));
-    return '$headerBase64.$payloadBase64';
+    String segment(Object? value) =>
+        base64Url.encode(utf8.encode(json.encode(value))).replaceAll('=', '');
+
+    return '${segment({'alg': 'none', 'typ': 'JWT'})}.${segment(toJson())}.';
   }
 }
